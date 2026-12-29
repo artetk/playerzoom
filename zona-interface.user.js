@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zona Plus - 1. Плеер и Интерфейс (Modular + AutoHide)
 // @namespace    http://tampermonkey.net
-// @version      0.4
+// @version      0.5
 // @description  Плеер Zona Plus: интерфейс, быстрый перехват видеоссылок, защита от старых/неподдерживаемых ссылок, актуальные токены и автопереход на следующую серию/сезон (звук — отдельным скриптом)
 // @match        https://*.zona.plus/*
 // @grant        GM.openInTab
@@ -464,6 +464,7 @@
                 <div class="btn" id="p-btn">PLAY</div>
                 <div class="btn" id="f-btn">FULL</div>
                 <div class="btn" id="ep-btn" style="display:none;"></div>
+                <div class="btn" id="season-btn" style="display:none;"></div>
                 <div class="btn" id="next-btn" style="display:none;"></div>
                 </div>
                 <div id="zoom-layer"></div>
@@ -475,6 +476,7 @@
                 const nextBtn = document.getElementById('next-btn');
                 if (nextBtn) nextBtn.innerText = 'NEXT\nEP';
                 const epBtn = document.getElementById('ep-btn');
+                const seasonBtn = document.getElementById('season-btn');
 
                 const v = document.createElement('video');
                 v.id = 'v';
@@ -592,12 +594,22 @@
                     epBtn.title = 'Текущая серия — нажмите, чтобы выбрать следующую';
                 }
 
+                function updateSeasonButton() {
+                    if (!seasonBtn) return;
+                    seasonBtn.style.display = seriesInfo ? 'flex' : 'none';
+                    if (!seriesInfo) return;
+                    const num = Number(seriesInfo.season) || 0;
+                    seasonBtn.innerText = 'SEASON\n' + (num > 0 ? num : '?');
+                    seasonBtn.title = 'Сезон — нажмите, чтобы выбрать сезон';
+                }
+
                 function updateNextButton() {
                     if (nextBtn) {
                         nextBtn.style.display = seriesInfo ? 'flex' : 'none';
                         nextBtn.title = seriesInfo ? 'Следующая серия' : '';
                     }
                     updateEpButton();
+                    updateSeasonButton();
                 }
 
                 // --- Выбор следующей серии через кнопку EP ---
@@ -656,9 +668,27 @@
                 }
 
                 if (epBtn) epBtn.onclick = () => { openEpisodePicker(); };
+                if (seasonBtn) seasonBtn.onclick = () => { openSeasonPicker(); };
                 document.addEventListener('keydown', e => {
                     if (e.key === 'Escape') closeEpisodePicker();
                 });
+
+                async function switchToEpisode(ep, opts) {
+                    const nextUrl = await fetchEpisodeVideoUrl(ep.id);
+                    const season = (opts && opts.season) || Number(seriesInfo.season) || 1;
+                    seriesInfo = Object.assign({}, seriesInfo, {
+                        season: season,
+                        episode: Number(ep.episode) || 0,
+                        episodeId: String(ep.id),
+                        episodeTitle: ep.title || '',
+                        episodes: (opts && opts.episodes) || seriesInfo.episodes
+                    });
+                    candidateList = [nextUrl];
+                    failedSrcs.clear();
+                    loadNewSource(nextUrl, { autoplay: true });
+                    updateNextButton();
+                    persistPlayerEpisode(nextUrl, seriesInfo);
+                }
 
                 async function jumpToEpisode(ep) {
                     if (switchingEpisode || !seriesInfo) return;
@@ -666,24 +696,81 @@
                     if (String(ep.id) === String(seriesInfo.episodeId || '')) return;
                     switchingEpisode = true;
                     try {
-                        const nextUrl = await fetchEpisodeVideoUrl(ep.id);
-                        seriesInfo = Object.assign({}, seriesInfo, {
-                            season: Number(seriesInfo.season) || 1,
-                            episode: Number(ep.episode) || 0,
-                            episodeId: String(ep.id),
-                            episodeTitle: ep.title || '',
-                            episodes: seriesInfo.episodes
-                        });
-                        candidateList = [nextUrl];
-                        failedSrcs.clear();
-                        loadNewSource(nextUrl, { autoplay: true });
-                        updateNextButton();
-                        persistPlayerEpisode(nextUrl, seriesInfo);
+                        await switchToEpisode(ep, { episodes: seriesInfo.episodes });
                     } catch (e) {
                         showPlayerPopup('Не удалось переключить серию');
                     } finally {
                         switchingEpisode = false;
                     }
+                }
+
+                async function jumpToSeason(sn) {
+                    if (switchingEpisode || !seriesInfo) return;
+                    const seasonNum = Number(sn && sn.season) || 0;
+                    if (!seasonNum || seasonNum === Number(seriesInfo.season)) return;
+                    closeEpisodePicker();
+                    switchingEpisode = true;
+                    try {
+                        const href = (sn && sn.href) || `/tvseries/${encodeURIComponent(seriesInfo.slug || '')}/season-${seasonNum}`;
+                        const res = await fetch(href, { credentials: 'same-origin' });
+                        if (!res.ok) throw new Error('season HTTP ' + res.status);
+                        const html = await res.text();
+                        const doc = new DOMParser().parseFromString(html, 'text/html');
+                        const eps = parseEpisodesFromDoc(doc);
+                        if (!eps.length) throw new Error('no episodes');
+                        seriesInfo = Object.assign({}, seriesInfo, { season: seasonNum, episodes: eps });
+                        await switchToEpisode(eps[0], { season: seasonNum, episodes: eps });
+                    } catch (e) {
+                        showPlayerPopup('Не удалось открыть сезон');
+                    } finally {
+                        switchingEpisode = false;
+                    }
+                }
+
+                function openSeasonPicker() {
+                    if (!seriesInfo) return;
+                    if (!epPicker) {
+                        epPicker = document.createElement('div');
+                        epPicker.id = 'zona-ep-picker';
+                        epPicker.className = 'zona-ep-picker';
+                        document.body.appendChild(epPicker);
+                    }
+                    const seasons = (Array.isArray(seriesInfo.seasons) ? seriesInfo.seasons.slice() : [])
+                        .filter(s => Number(s.season) > 0)
+                        .sort((a, b) => Number(a.season) - Number(b.season));
+                    if (!seasons.length) { closeEpisodePicker(); return; }
+                    const curSeason = Number(seriesInfo.season) || 1;
+
+                    const title = document.createElement('div');
+                    title.className = 'ep-title';
+                    title.textContent = 'Выберите сезон';
+
+                    const grid = document.createElement('div');
+                    grid.className = 'ep-grid';
+
+                    seasons.forEach(sn => {
+                        const b = document.createElement('button');
+                        b.className = 'ep-item';
+                        b.type = 'button';
+                        const n = Number(sn.season) || 0;
+                        b.textContent = String(n);
+                        if (n === curSeason) b.classList.add('is-current');
+                        b.title = 'Сезон ' + n;
+                        b.addEventListener('click', () => {
+                            closeEpisodePicker();
+                            jumpToSeason(sn);
+                        });
+                        grid.appendChild(b);
+                    });
+
+                    const closeBtn = document.createElement('button');
+                    closeBtn.className = 'ep-close';
+                    closeBtn.type = 'button';
+                    closeBtn.textContent = 'Закрыть';
+                    closeBtn.addEventListener('click', closeEpisodePicker);
+
+                    epPicker.replaceChildren(title, grid, closeBtn);
+                    epPicker.classList.add('is-visible');
                 }
 
                 async function resolveNextEpisode() {
