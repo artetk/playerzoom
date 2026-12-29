@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zona Plus - 1. Плеер и Интерфейс (Modular + AutoHide)
 // @namespace    http://tampermonkey.net
-// @version      0.5
+// @version      3.4
 // @description  Плеер Zona Plus: интерфейс, быстрый перехват видеоссылок, защита от старых/неподдерживаемых ссылок, актуальные токены и автопереход на следующую серию/сезон (звук — отдельным скриптом)
 // @match        https://*.zona.plus/*
 // @grant        GM.openInTab
@@ -461,11 +461,11 @@
                 appRoot.id = 'app-root';
                 appRoot.innerHTML = `
                 <div class="ui" id="ui-layer">
+                <div class="btn" id="season-btn" style="display:none;"></div>
+                <div class="btn" id="ep-btn" style="display:none;"></div>
+                <div class="btn" id="next-btn" style="display:none;"></div>
                 <div class="btn" id="p-btn">PLAY</div>
                 <div class="btn" id="f-btn">FULL</div>
-                <div class="btn" id="ep-btn" style="display:none;"></div>
-                <div class="btn" id="season-btn" style="display:none;"></div>
-                <div class="btn" id="next-btn" style="display:none;"></div>
                 </div>
                 <div id="zoom-layer"></div>
                 `;
@@ -599,8 +599,8 @@
                     seasonBtn.style.display = seriesInfo ? 'flex' : 'none';
                     if (!seriesInfo) return;
                     const num = Number(seriesInfo.season) || 0;
-                    seasonBtn.innerText = 'SEASON\n' + (num > 0 ? num : '?');
-                    seasonBtn.title = 'Сезон — нажмите, чтобы выбрать сезон';
+                    seasonBtn.innerText = '●SEASON\n' + (num > 0 ? num : '?');
+                    seasonBtn.title = 'Текущий сезон — нажмите, чтобы выбрать сезон';
                 }
 
                 function updateNextButton() {
@@ -753,9 +753,10 @@
                         b.className = 'ep-item';
                         b.type = 'button';
                         const n = Number(sn.season) || 0;
-                        b.textContent = String(n);
-                        if (n === curSeason) b.classList.add('is-current');
-                        b.title = 'Сезон ' + n;
+                        const isCurrent = n === curSeason;
+                        b.textContent = (isCurrent ? '● ' : '') + String(n);
+                        if (isCurrent) b.classList.add('is-current');
+                        b.title = 'Сезон ' + n + (isCurrent ? ' — текущий' : '');
                         b.addEventListener('click', () => {
                             closeEpisodePicker();
                             jumpToSeason(sn);
