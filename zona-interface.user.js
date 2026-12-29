@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zona Plus - 1. Плеер и Интерфейс (Modular + AutoHide)
 // @namespace    http://tampermonkey.net
-// @version      3.4
+// @version      0.6
 // @description  Плеер Zona Plus: интерфейс, быстрый перехват видеоссылок, защита от старых/неподдерживаемых ссылок, актуальные токены и автопереход на следующую серию/сезон (звук — отдельным скриптом)
 // @match        https://*.zona.plus/*
 // @grant        GM.openInTab
